@@ -1,0 +1,11 @@
+[package]
+name = "mhf-singleplayer"
+version = "0.1.0"
+edition = "2021"
+description = "All-in-one single-player wrapper for Monster Hunter Frontier Z (Erupe + PostgreSQL + MHFZ Plus + mhf-outpost)"
+license = "MIT"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

@@ -1,0 +1,103 @@
+{
+  "Host": "127.0.0.1",
+  "BinPath": "bin",
+  "Language": "en",
+  "DisableShutdownCountdown": false,
+  "ShutdownCountdownSeconds": 10,
+  "ShutdownDrainSeconds": 30,
+  "HideLoginNotice": true,
+  "PatchServerManifest": "",
+  "PatchServerFile": "",
+  "Screenshots": {
+    "Enabled": true,
+    "Host": "127.0.0.1",
+    "Port": 8080,
+    "OutputDir": "screenshots",
+    "UploadQuality": 100
+  },
+  "DeleteOnSaveCorruption": false,
+  "DisableSaveIntegrityCheck": false,
+  "ClientMode": "ZZ",
+  "QuestCacheExpiry": 300,
+  "CommandPrefix": "!",
+  "AutoCreateAccount": true,
+  "LoopDelay": 50,
+  "DefaultCourses": [1, 23, 24],
+  "SaveDumps": {
+    "Enabled": true,
+    "RawEnabled": false,
+    "OutputDir": "save-backups"
+  },
+  "DebugOptions": {
+    "AutoQuestBackport": true
+  },
+  "GameplayOptions": {
+    "BonusQuestAllowance": 5,
+    "DailyQuestAllowance": 5,
+    "MezFesSoloTickets": 10,
+    "MezFesGroupTickets": 5,
+    "EnableKaijiEvent": true,
+    "EnableHiganjimaEvent": true,
+    "EnableNierEvent": true,
+    "DisableRoad": false
+  },
+  "Courses": [
+    {"Name": "HunterLife", "Enabled": true},
+    {"Name": "Extra", "Enabled": true},
+    {"Name": "Premium", "Enabled": true},
+    {"Name": "Assist", "Enabled": true},
+    {"Name": "N", "Enabled": true},
+    {"Name": "Hiden", "Enabled": true},
+    {"Name": "HunterSupport", "Enabled": true},
+    {"Name": "NBoost", "Enabled": true},
+    {"Name": "NetCafe", "Enabled": true},
+    {"Name": "HLRenewing", "Enabled": true},
+    {"Name": "EXRenewing", "Enabled": true}
+  ],
+  "Database": {
+    "Host": "localhost",
+    "Port": 5432,
+    "User": "postgres",
+    "Password": "CHANGE_ME",
+    "Database": "erupe"
+  },
+  "Sign": { "Enabled": true, "Port": 53312 },
+  "API": { "Enabled": true, "Port": 8080 },
+  "Channel": { "Enabled": true },
+  "Entrance": {
+    "Enabled": true,
+    "Port": 53310,
+    "Entries": [
+      {
+        "Name": "Newbie", "Type": 3, "Recommended": 2,
+        "Channels": [
+          { "Port": 44001, "MaxPlayers": 100, "Enabled": true },
+          { "Port": 44002, "MaxPlayers": 100, "Enabled": true }
+        ]
+      },
+      {
+        "Name": "Normal", "Type": 1, "Recommended": 0,
+        "Channels": [
+          { "Port": 44003, "MaxPlayers": 100, "Enabled": true },
+          { "Port": 44004, "MaxPlayers": 100, "Enabled": true }
+        ]
+      },
+      {
+        "Name": "Cities", "Type": 2, "Recommended": 0,
+        "Channels": [{ "Port": 44005, "MaxPlayers": 100, "Enabled": true }]
+      },
+      {
+        "Name": "Tavern", "Type": 4, "Recommended": 0,
+        "Channels": [{ "Port": 44006, "MaxPlayers": 100, "Enabled": true }]
+      },
+      {
+        "Name": "Return", "Type": 5, "Recommended": 0,
+        "Channels": [{ "Port": 44007, "MaxPlayers": 100, "Enabled": true }]
+      },
+      {
+        "Name": "MezFes", "Type": 6, "Recommended": 6,
+        "Channels": [{ "Port": 44008, "MaxPlayers": 100, "Enabled": true }]
+      }
+    ]
+  }
+}

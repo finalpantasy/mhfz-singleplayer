@@ -1,0 +1,10 @@
+target/
+*.exe
+*.dll
+*.bin
+*.zip
+*.7z
+*.rar
+*.log
+*.pdb
+Cargo.lock
