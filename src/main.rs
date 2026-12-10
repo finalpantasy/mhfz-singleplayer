@@ -14,7 +14,7 @@ use std::thread;
 use std::time::Duration;
 
 use backend::{
-    hidden_cmd, http_200_ready, is_process_running, port_listening, read_ini_map, start_erupe,
+    hidden_cmd, http_200_ready, is_process_running, read_ini_map, start_erupe,
     start_postgres, stop_erupe, stop_postgres, update_ini_key, Paths,
 };
 

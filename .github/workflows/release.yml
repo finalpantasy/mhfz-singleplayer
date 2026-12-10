@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binaries
+        run: cargo build --release
+
+      - name: Package release archive
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $stage = "release-stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/mhf-singleplayer.exe" "$stage/MHF-SinglePlayer.exe"
+          Copy-Item "target/release/mhf-mcp.exe" "$stage/mhf-mcp.exe"
+          Copy-Item "README.md" "$stage/README.md"
+          Copy-Item "LICENSE" "$stage/LICENSE"
+          Compress-Archive -Path "$stage/*" -DestinationPath "MHFZ-SinglePlayer-$tag-windows-x64.zip" -Force
+
+      - name: Upload GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            MHFZ-SinglePlayer-${{ github.ref_name }}-windows-x64.zip
+            target/release/mhf-singleplayer.exe
+            target/release/mhf-mcp.exe
