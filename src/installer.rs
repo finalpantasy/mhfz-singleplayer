@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Stdio;
 
 use crate::backend::{
-    hidden_cmd, run_psql, start_postgres, stop_postgres, update_ini_key, Paths,
+    hidden_cmd, run_psql, start_postgres, stop_postgres, update_ini_key, uses_sqlite, Paths,
 };
 
 const DEFAULT_SERVER_CONFIG: &str =
@@ -18,9 +18,12 @@ pub struct ReleaseCheck {
 }
 
 pub fn check_release(paths: &Paths) -> Vec<ReleaseCheck> {
-    let items: [(&str, std::path::PathBuf); 11] = [
-        ("PostgreSQL (pg_ctl)", paths.pg_ctl.clone()),
-        ("PostgreSQL Data", paths.pg_data.join("PG_VERSION")),
+    let mut items: Vec<(&str, std::path::PathBuf)> = Vec::new();
+    if !uses_sqlite(paths) {
+        items.push(("PostgreSQL (pg_ctl)", paths.pg_ctl.clone()));
+        items.push(("PostgreSQL Data", paths.pg_data.join("PG_VERSION")));
+    }
+    items.extend([
         ("Erupe Server", paths.server_exe.clone()),
         ("Server Config", paths.server_config.clone()),
         ("Hunting Road Bin", paths.server_bin.join("rengoku_data.bin")),
@@ -37,7 +40,7 @@ pub fn check_release(paths: &Paths) -> Vec<ReleaseCheck> {
         ("DXVK Backend", paths.dxvk_d3d9_dll.clone()),
         ("DXVK 4K Scaling Conf", paths.dxvk_conf.clone()),
         ("mhf-outpost Launcher", paths.launcher_exe.clone()),
-    ];
+    ]);
 
     items
         .into_iter()
@@ -156,7 +159,7 @@ pub fn verify_or_install(paths: &Paths) -> Result<String, String> {
         actions.push("Downloaded Erupe quest/scenario binaries");
     }
 
-    if !paths.pg_ctl.exists() {
+    if !uses_sqlite(paths) && !paths.pg_ctl.exists() {
         let zip = paths.downloads_dir.join("postgres-bin.zip");
         download_file(
             "https://get.enterprisedb.com/postgresql/postgresql-16.8-1-windows-x64-binaries.zip",
@@ -166,7 +169,7 @@ pub fn verify_or_install(paths: &Paths) -> Result<String, String> {
         actions.push("Installed PostgreSQL 16.8");
     }
 
-    if !paths.pg_data.join("PG_VERSION").exists() {
+    if !uses_sqlite(paths) && !paths.pg_data.join("PG_VERSION").exists() {
         let initdb = paths.pg_bin.join("initdb.exe");
         let createdb = paths.pg_bin.join("createdb.exe");
         let st = hidden_cmd(&initdb)

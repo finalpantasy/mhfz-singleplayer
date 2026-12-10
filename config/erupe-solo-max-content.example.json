@@ -67,6 +67,8 @@
     {"Name": "EXRenewing", "Enabled": true}
   ],
   "Database": {
+    "Driver": "sqlite",
+    "File": "save.db",
     "Host": "localhost",
     "Port": 5432,
     "User": "postgres",

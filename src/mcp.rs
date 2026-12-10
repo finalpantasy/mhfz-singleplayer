@@ -9,7 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use backend::{
     hidden_cmd, http_request, is_process_running, port_listening, run_psql, start_erupe,
-    start_postgres, stop_erupe, stop_postgres, tail_file, update_ini_key, Paths, CHANNEL_PORTS,
+    start_postgres, stop_erupe, stop_postgres, tail_file, update_ini_key, uses_sqlite, Paths,
+    CHANNEL_PORTS,
 };
 use serde_json::{json, Value};
 
@@ -53,7 +54,8 @@ fn collect_matching_files(dir: &Path, filter: &str, limit: usize, out: &mut Vec<
 }
 
 fn tool_status(paths: &Paths) -> Value {
-    let pg_up = port_listening(5432);
+    let sqlite_mode = uses_sqlite(paths);
+    let pg_up = if sqlite_mode { false } else { port_listening(5432) };
     let api_health = http_request(8080, "GET", "/health", None);
     let api_status = http_request(8080, "GET", "/v2/server/status", None);
     let sign_up = port_listening(53312);
@@ -65,6 +67,8 @@ fn tool_status(paths: &Paths) -> Value {
     }
 
     json!({
+        "database_mode": if sqlite_mode { "sqlite" } else { "postgres" },
+        "save_db_exists": paths.save_db.exists(),
         "postgres_5432": pg_up,
         "api_8080_health": api_health.map(|(c, b)| json!({"code": c, "body": b})),
         "api_8080_status": api_status.map(|(c, b)| json!({"code": c, "body": serde_json::from_str::<Value>(&b).unwrap_or(Value::String(b))})),
@@ -177,10 +181,19 @@ fn tool_run_selftest(paths: &Paths) -> Result<Value, String> {
         json!({ "mhf_ini": paths.mhf_ini.to_string_lossy() }),
     );
 
+    let sqlite_mode = uses_sqlite(paths);
     let pg_started = start_postgres(paths)?;
     let mut erupe_child = start_erupe(paths)?;
 
-    record("port:postgres_5432", port_listening(5432), json!(5432));
+    if sqlite_mode {
+        record(
+            "file:save_db",
+            paths.save_db.exists(),
+            json!({ "path": paths.save_db.to_string_lossy() }),
+        );
+    } else {
+        record("port:postgres_5432", port_listening(5432), json!(5432));
+    }
     record("port:api_8080", port_listening(8080), json!(8080));
     record("port:entrance_53310", port_listening(53310), json!(53310));
     record("port:sign_53312", port_listening(53312), json!(53312));
@@ -210,8 +223,10 @@ fn tool_run_selftest(paths: &Paths) -> Result<Value, String> {
     };
     record("auth:login", login_ok, json!(login));
 
-    let cleanup = run_psql(paths, "DELETE FROM users WHERE username='__selftest__';");
-    record("db:cleanup_selftest_user", cleanup.is_ok(), json!(cleanup));
+    if !sqlite_mode {
+        let cleanup = run_psql(paths, "DELETE FROM users WHERE username='__selftest__';");
+        record("db:cleanup_selftest_user", cleanup.is_ok(), json!(cleanup));
+    }
 
     let log_text = fs::read_to_string(&paths.server_log).unwrap_or_default();
     let fatal_lines: Vec<&str> = log_text
@@ -406,9 +421,6 @@ fn tool_quests_list(paths: &Paths, args: &Value) -> Value {
 }
 
 fn tool_save_backup(paths: &Paths) -> Result<Value, String> {
-    if !port_listening(5432) {
-        return Err("PostgreSQL is not running. Start the server first with mhf_server_control.".to_string());
-    }
     fs::create_dir_all(&paths.backups_saves)
         .map_err(|e| format!("Failed to create backup dir: {e}"))?;
 
@@ -416,21 +428,34 @@ fn tool_save_backup(paths: &Paths) -> Result<Value, String> {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let out_file = paths.backups_saves.join(format!("erupe-{ts}.sql"));
 
-    let out = hidden_cmd(&paths.pg_dump)
-        .args(["-U", "postgres", "-d", "erupe", "-f"])
-        .arg(&out_file)
-        .env("PGPASSWORD", "erupe123")
-        .output()
-        .map_err(|e| format!("Failed to run pg_dump: {e}"))?;
-
-    if !out.status.success() {
-        return Err(format!(
-            "pg_dump failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
+    let out_file = if uses_sqlite(paths) {
+        if !paths.save_db.exists() {
+            return Err("No save.db found yet (created automatically on first start).".to_string());
+        }
+        let dst = paths.backups_saves.join(format!("save-{ts}.db"));
+        fs::copy(&paths.save_db, &dst)
+            .map_err(|e| format!("Failed to copy save.db: {e}"))?;
+        dst
+    } else {
+        if !port_listening(5432) {
+            return Err("PostgreSQL is not running. Start the server first with mhf_server_control.".to_string());
+        }
+        let dst = paths.backups_saves.join(format!("erupe-{ts}.sql"));
+        let out = hidden_cmd(&paths.pg_dump)
+            .args(["-U", "postgres", "-d", "erupe", "-f"])
+            .arg(&dst)
+            .env("PGPASSWORD", "erupe123")
+            .output()
+            .map_err(|e| format!("Failed to run pg_dump: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "pg_dump failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        dst
+    };
 
     let mut existing = Vec::new();
     if let Ok(entries) = fs::read_dir(&paths.backups_saves) {

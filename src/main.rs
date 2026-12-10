@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use backend::{
     hidden_cmd, http_200_ready, is_process_running, read_ini_map, start_erupe,
-    start_postgres, stop_erupe, stop_postgres, update_ini_key, Paths,
+    start_postgres, stop_erupe, stop_postgres, update_ini_key, uses_sqlite, Paths,
 };
 
 #[derive(Clone, Debug)]
@@ -242,7 +242,7 @@ mod gui {
     use std::ptr::{null, null_mut};
     use std::sync::{Mutex, OnceLock};
 
-    use crate::backend::{hidden_cmd, port_listening, Paths};
+    use crate::backend::{hidden_cmd, port_listening, uses_sqlite, Paths};
     use crate::installer;
     use crate::{launch_game_blocking, show_msg, Settings};
 
@@ -615,9 +615,18 @@ mod gui {
                         }
                     }
                     ID_BACKUP => {
-                        let mcp = paths.root.join("mhf-mcp.exe");
-                        if mcp.exists() && port_listening(5432) {
-                            let _ = std::fs::create_dir_all(&paths.backups_saves);
+                        let _ = std::fs::create_dir_all(&paths.backups_saves);
+                        if uses_sqlite(&paths) {
+                            if paths.save_db.exists() {
+                                let out = paths.backups_saves.join("save-backup.db");
+                                match std::fs::copy(&paths.save_db, &out) {
+                                    Ok(_) => set_status(hwnd, "Saved backup to backups\\saves\\save-backup.db"),
+                                    Err(e) => set_status(hwnd, &format!("Backup failed: {e}")),
+                                }
+                            } else {
+                                set_status(hwnd, "No save.db yet (created automatically on first Play).");
+                            }
+                        } else if port_listening(5432) {
                             let out = paths.backups_saves.join("manual-backup.sql");
                             let st = hidden_cmd(&paths.pg_dump)
                                 .args(["-U", "postgres", "-d", "erupe", "-f"])

@@ -21,6 +21,7 @@ pub const CHANNEL_PORTS: &[u16] = &[44001, 44002, 44003, 44004, 44005, 44006, 44
 pub struct Paths {
     pub root: PathBuf,
     pub sp_ini: PathBuf,
+    pub save_db: PathBuf,
     pub pg_bin: PathBuf,
     pub pg_ctl: PathBuf,
     pub psql: PathBuf,
@@ -70,6 +71,7 @@ impl Paths {
 
         Ok(Self {
             sp_ini: root.join("singleplayer.ini"),
+            save_db: root.join("save.db"),
             pg_ctl: pg_bin.join("pg_ctl.exe"),
             psql: pg_bin.join("psql.exe"),
             pg_dump: pg_bin.join("pg_dump.exe"),
@@ -154,7 +156,17 @@ pub fn wait_until(timeout: Duration, mut check: impl FnMut() -> bool) -> bool {
     false
 }
 
+pub fn uses_sqlite(paths: &Paths) -> bool {
+    let Ok(raw) = fs::read_to_string(&paths.server_config) else {
+        return false;
+    };
+    raw.contains("\"Driver\"") && raw.contains("\"sqlite\"")
+}
+
 pub fn start_postgres(paths: &Paths) -> Result<bool, String> {
+    if uses_sqlite(paths) {
+        return Ok(false);
+    }
     if port_listening(5432) {
         return Ok(false);
     }
@@ -182,6 +194,9 @@ pub fn start_postgres(paths: &Paths) -> Result<bool, String> {
 }
 
 pub fn stop_postgres(paths: &Paths) {
+    if uses_sqlite(paths) {
+        return;
+    }
     let _ = hidden_cmd(&paths.pg_ctl)
         .arg("-D")
         .arg(&paths.pg_data)
