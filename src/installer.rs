@@ -24,6 +24,7 @@ pub fn check_release(paths: &Paths) -> Vec<ReleaseCheck> {
         items.push(("PostgreSQL Data", paths.pg_data.join("PG_VERSION")));
     }
     items.extend([
+        ("In-Process Engine", paths.inproc_dll.clone()),
         ("Erupe Server", paths.server_exe.clone()),
         ("Server Config", paths.server_config.clone()),
         ("Hunting Road Bin", paths.server_bin.join("rengoku_data.bin")),

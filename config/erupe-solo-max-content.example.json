@@ -11,7 +11,7 @@
   "Screenshots": {
     "Enabled": true,
     "Host": "127.0.0.1",
-    "Port": 8080,
+    "Port": 6769,
     "OutputDir": "screenshots",
     "UploadQuality": 100
   },
@@ -76,7 +76,7 @@
     "Database": "erupe"
   },
   "Sign": { "Enabled": true, "Port": 53312 },
-  "API": { "Enabled": true, "Port": 8080 },
+  "API": { "Enabled": true, "Port": 6769 },
   "Channel": { "Enabled": true },
   "Entrance": {
     "Enabled": true,

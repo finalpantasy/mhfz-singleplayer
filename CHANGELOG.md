@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.0] - 2026-12-10
+### Added
+- **Zero Separate Server or Database Process:** Added embedded pure-Go SQLite (`modernc.org/sqlite` + `common/sqlitepg` -> `save.db`) and compiled Erupe as an in-process DLL (`erupe_inproc.dll`) loaded directly by `MHF-SinglePlayer.exe` (`zero postgres.exe`, `zero erupe-ce.exe`).
+- **Play Mode Selector:** Switch anytime between **Single-Player (Offline, No Server)**, **Host Co-op Lobby (LAN / Friends, Same Save)**, and **Join Friend / Public Server** using the exact same `save.db`.
+- **Custom Local Port `6769`:** Moved the local API/dashboard port from `8080` to `6769`.
+
 ## [0.2.0] - 2026-12-10
 ### Added
 - Native Windows GUI Setup & Play Launcher (`MHF-SinglePlayer.exe`) with one-click **Download / Verify / Build Release**.

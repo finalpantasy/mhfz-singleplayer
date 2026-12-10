@@ -15,6 +15,7 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+pub const API_PORT: u16 = 6769;
 pub const CHANNEL_PORTS: &[u16] = &[44001, 44002, 44003, 44004, 44005, 44006, 44007, 44008];
 
 #[derive(Clone, Debug)]
@@ -22,6 +23,7 @@ pub struct Paths {
     pub root: PathBuf,
     pub sp_ini: PathBuf,
     pub save_db: PathBuf,
+    pub inproc_dll: PathBuf,
     pub pg_bin: PathBuf,
     pub pg_ctl: PathBuf,
     pub psql: PathBuf,
@@ -72,6 +74,7 @@ impl Paths {
         Ok(Self {
             sp_ini: root.join("singleplayer.ini"),
             save_db: root.join("save.db"),
+            inproc_dll: root.join("erupe_inproc.dll"),
             pg_ctl: pg_bin.join("pg_ctl.exe"),
             psql: pg_bin.join("psql.exe"),
             pg_dump: pg_bin.join("pg_dump.exe"),
@@ -209,7 +212,7 @@ pub fn stop_postgres(paths: &Paths) {
 }
 
 pub fn start_erupe(paths: &Paths) -> Result<Option<Child>, String> {
-    if http_200_ready(8080) {
+    if http_200_ready(API_PORT) {
         return Ok(None);
     }
     if !paths.server_exe.exists() {
@@ -232,10 +235,83 @@ pub fn start_erupe(paths: &Paths) -> Result<Option<Child>, String> {
         .spawn()
         .map_err(|e| format!("Failed to start Erupe: {e}"))?;
 
-    if !wait_until(Duration::from_secs(15), || http_200_ready(8080)) {
-        return Err("Erupe API did not respond 200 on 127.0.0.1:8080 within 15s".to_string());
+    if !wait_until(Duration::from_secs(15), || http_200_ready(API_PORT)) {
+        return Err(format!(
+            "Erupe API did not respond 200 on 127.0.0.1:{API_PORT} within 15s"
+        ));
     }
     Ok(Some(child))
+}
+
+#[cfg(windows)]
+pub struct InProcEngine {
+    module: *mut std::ffi::c_void,
+    stop_fn: extern "C" fn(),
+}
+
+#[cfg(windows)]
+impl InProcEngine {
+    pub fn start(paths: &Paths) -> Result<Self, String> {
+        use std::ffi::{c_void, CString};
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LoadLibraryW(name: *const u16) -> *mut c_void;
+            fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+            fn FreeLibrary(module: *mut c_void) -> i32;
+        }
+
+        let wide_path: Vec<u16> = paths
+            .inproc_dll
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+
+        let module = unsafe { LoadLibraryW(wide_path.as_ptr()) };
+        if module.is_null() {
+            return Err(format!(
+                "LoadLibraryW failed for {}",
+                paths.inproc_dll.display()
+            ));
+        }
+
+        let start_sym = unsafe { GetProcAddress(module, b"ErupeStart\0".as_ptr()) };
+        let stop_sym = unsafe { GetProcAddress(module, b"ErupeStop\0".as_ptr()) };
+        if start_sym.is_null() || stop_sym.is_null() {
+            unsafe { FreeLibrary(module); }
+            return Err("Missing ErupeStart/ErupeStop exports in erupe_inproc.dll".to_string());
+        }
+
+        let start_fn: extern "C" fn(*const i8) -> i32 = unsafe { std::mem::transmute(start_sym) };
+        let stop_fn: extern "C" fn() = unsafe { std::mem::transmute(stop_sym) };
+
+        let work_dir = CString::new(paths.server_dir.to_string_lossy().as_bytes())
+            .map_err(|e| format!("Invalid server_dir path: {e}"))?;
+        let rc = start_fn(work_dir.as_ptr());
+        if rc != 0 {
+            unsafe { FreeLibrary(module); }
+            return Err(format!("ErupeStart returned error code {rc} (see server\\erupe-inproc-err.log)"));
+        }
+
+        if !wait_until(Duration::from_secs(15), || http_200_ready(API_PORT)) {
+            stop_fn();
+            unsafe { FreeLibrary(module); }
+            return Err(format!("In-process API did not respond 200 on 127.0.0.1:{API_PORT}"));
+        }
+
+        Ok(Self { module, stop_fn })
+    }
+}
+
+#[cfg(windows)]
+impl Drop for InProcEngine {
+    fn drop(&mut self) {
+        // Call ErupeStop() to gracefully close listeners and SQLite; do not FreeLibrary
+        // because the Go runtime's background sysmon threads stay alive until process exit.
+        (self.stop_fn)();
+        let _ = self.module;
+    }
 }
 
 pub fn stop_erupe() {

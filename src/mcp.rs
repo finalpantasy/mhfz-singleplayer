@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use backend::{
     hidden_cmd, http_request, is_process_running, port_listening, run_psql, start_erupe,
     start_postgres, stop_erupe, stop_postgres, tail_file, update_ini_key, uses_sqlite, Paths,
-    CHANNEL_PORTS,
+    API_PORT, CHANNEL_PORTS,
 };
 use serde_json::{json, Value};
 
@@ -56,8 +56,8 @@ fn collect_matching_files(dir: &Path, filter: &str, limit: usize, out: &mut Vec<
 fn tool_status(paths: &Paths) -> Value {
     let sqlite_mode = uses_sqlite(paths);
     let pg_up = if sqlite_mode { false } else { port_listening(5432) };
-    let api_health = http_request(8080, "GET", "/health", None);
-    let api_status = http_request(8080, "GET", "/v2/server/status", None);
+    let api_health = http_request(API_PORT, "GET", "/health", None);
+    let api_status = http_request(API_PORT, "GET", "/v2/server/status", None);
     let sign_up = port_listening(53312);
     let entrance_up = port_listening(53310);
 
@@ -131,7 +131,7 @@ fn tool_server_control(paths: &Paths, args: &Value) -> Result<Value, String> {
 
 fn tool_run_selftest(paths: &Paths) -> Result<Value, String> {
     let was_pg_up = port_listening(5432);
-    let was_erupe_up = port_listening(8080);
+    let was_erupe_up = port_listening(API_PORT);
 
     let mut checks: Vec<Value> = Vec::new();
     let mut all_ok = true;
@@ -145,6 +145,7 @@ fn tool_run_selftest(paths: &Paths) -> Result<Value, String> {
 
     let required = [
         ("MHF-SinglePlayer.exe", paths.root.join("MHF-SinglePlayer.exe")),
+        ("erupe_inproc.dll", paths.inproc_dll.clone()),
         ("singleplayer.ini", paths.sp_ini.clone()),
         ("erupe-ce.exe", paths.server_exe.clone()),
         ("saveutil.exe", paths.saveutil_exe.clone()),
@@ -194,7 +195,7 @@ fn tool_run_selftest(paths: &Paths) -> Result<Value, String> {
     } else {
         record("port:postgres_5432", port_listening(5432), json!(5432));
     }
-    record("port:api_8080", port_listening(8080), json!(8080));
+    record("port:api_6769", port_listening(API_PORT), json!(API_PORT));
     record("port:entrance_53310", port_listening(53310), json!(53310));
     record("port:sign_53312", port_listening(53312), json!(53312));
     for &p in CHANNEL_PORTS {
@@ -202,7 +203,7 @@ fn tool_run_selftest(paths: &Paths) -> Result<Value, String> {
     }
 
     for ep in ["/health", "/version", "/v2/server/status", "/api/dashboard/stats"] {
-        let res = http_request(8080, "GET", ep, None);
+        let res = http_request(API_PORT, "GET", ep, None);
         let ok = matches!(&res, Some((200, _)));
         record(
             &format!("http:{ep}"),
@@ -211,12 +212,17 @@ fn tool_run_selftest(paths: &Paths) -> Result<Value, String> {
         );
     }
 
-    let auth_body = r#"{"username":"__selftest__","password":"__selftest_pw__"}"#;
-    let reg = http_request(8080, "POST", "/v2/register", Some(auth_body));
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let auth_user = format!("__selftest_{ts}__");
+    let auth_body = format!(r#"{{"username":"{auth_user}","password":"__selftest_pw__"}}"#);
+    let reg = http_request(API_PORT, "POST", "/v2/register", Some(&auth_body));
     let reg_ok = matches!(&reg, Some((200 | 201 | 409, _)));
     record("auth:register", reg_ok, json!(reg));
 
-    let login = http_request(8080, "POST", "/v2/login", Some(auth_body));
+    let login = http_request(API_PORT, "POST", "/v2/login", Some(&auth_body));
     let login_ok = match &login {
         Some((200, body)) => body.contains("token"),
         _ => false,

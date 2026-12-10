@@ -14,12 +14,13 @@ use std::thread;
 use std::time::Duration;
 
 use backend::{
-    hidden_cmd, http_200_ready, is_process_running, read_ini_map, start_erupe,
-    start_postgres, stop_erupe, stop_postgres, update_ini_key, uses_sqlite, Paths,
+    hidden_cmd, http_200_ready, is_process_running, read_ini_map, start_erupe, start_postgres,
+    stop_erupe, stop_postgres, update_ini_key, InProcEngine, Paths, API_PORT,
 };
 
 #[derive(Clone, Debug)]
 struct Settings {
+    play_mode: String,
     resolution: String,
     window_mode: String,
     texture_scale: String,
@@ -31,6 +32,7 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            play_mode: "solo".to_string(),
             resolution: "3840x2160".to_string(),
             window_mode: "borderless".to_string(),
             texture_scale: "crisp_4k".to_string(),
@@ -45,6 +47,9 @@ impl Settings {
     fn load(paths: &Paths) -> Self {
         let mut s = Self::default();
         let m = read_ini_map(&paths.sp_ini);
+        if let Some(v) = m.get("play_mode") {
+            s.play_mode = v.clone();
+        }
         if let Some(v) = m.get("resolution") {
             s.resolution = v.clone();
         }
@@ -68,7 +73,8 @@ impl Settings {
 
     fn save(&self, paths: &Paths) -> Result<(), String> {
         let content = format!(
-            "resolution={}\r\nwindow_mode={}\r\ntexture_scale={}\r\ntarget_fps={}\r\norbit_camera={}\r\nsolo_mult={}\r\n",
+            "play_mode={}\r\nresolution={}\r\nwindow_mode={}\r\ntexture_scale={}\r\ntarget_fps={}\r\norbit_camera={}\r\nsolo_mult={}\r\n",
+            self.play_mode,
             self.resolution,
             self.window_mode,
             self.texture_scale,
@@ -127,12 +133,16 @@ impl Settings {
             )?;
         }
 
-        // 4. Solo Multiplier -> server/config.json
+        // 4. Play Mode Host & Solo Multiplier -> server/config.json
         if paths.server_config.exists() {
             let mult: f64 = self.solo_mult.parse().unwrap_or(2.0);
             let carves: i64 = if mult >= 2.0 { 1 } else { 0 };
             if let Ok(raw) = fs::read_to_string(&paths.server_config) {
                 if let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(obj) = doc.as_object_mut() {
+                        let host_val = if self.play_mode == "host" { "" } else { "127.0.0.1" };
+                        obj.insert("Host".to_string(), serde_json::json!(host_val));
+                    }
                     if let Some(gp) = doc
                         .get_mut("GameplayOptions")
                         .and_then(|v| v.as_object_mut())
@@ -176,8 +186,18 @@ impl Settings {
 fn launch_game_blocking(paths: &Paths, settings: &Settings) -> Result<(), String> {
     settings.apply_to_game(paths)?;
 
-    let started_pg = start_postgres(paths)?;
-    let mut erupe_child = start_erupe(paths)?;
+    let mut _inproc: Option<InProcEngine> = None;
+    let mut started_pg = false;
+    let mut erupe_child = None;
+
+    if settings.play_mode != "join" {
+        if paths.inproc_dll.exists() {
+            _inproc = Some(InProcEngine::start(paths)?);
+        } else {
+            started_pg = start_postgres(paths)?;
+            erupe_child = start_erupe(paths)?;
+        }
+    }
 
     if !paths.launcher_exe.exists() {
         return Err(format!(
@@ -216,6 +236,7 @@ fn launch_game_blocking(paths: &Paths, settings: &Settings) -> Result<(), String
     if started_pg {
         stop_postgres(paths);
     }
+    drop(_inproc);
     Ok(())
 }
 
@@ -242,7 +263,7 @@ mod gui {
     use std::ptr::{null, null_mut};
     use std::sync::{Mutex, OnceLock};
 
-    use crate::backend::{hidden_cmd, port_listening, uses_sqlite, Paths};
+    use crate::backend::{hidden_cmd, port_listening, uses_sqlite, Paths, API_PORT};
     use crate::installer;
     use crate::{launch_game_blocking, show_msg, Settings};
 
@@ -283,6 +304,7 @@ mod gui {
     const ID_FPS: usize = 104;
     const ID_MULT: usize = 105;
     const ID_CAM: usize = 106;
+    const ID_MODE: usize = 107;
     const ID_PLAY: usize = 201;
     const ID_INSTALL: usize = 202;
     const ID_SELFTEST: usize = 203;
@@ -394,6 +416,7 @@ mod gui {
     }
 
     fn read_gui_settings(hwnd: Hwnd) -> Settings {
+        let mode_idx = get_combo_idx(hwnd, ID_MODE);
         let res_idx = get_combo_idx(hwnd, ID_RES);
         let win_idx = get_combo_idx(hwnd, ID_WIN);
         let tex_idx = get_combo_idx(hwnd, ID_TEX);
@@ -405,6 +428,10 @@ mod gui {
         };
 
         Settings {
+            play_mode: ["solo", "host", "join"]
+                .get(mode_idx)
+                .unwrap_or(&"solo")
+                .to_string(),
             resolution: ["3840x2160", "2560x1440", "1920x1080"]
                 .get(res_idx)
                 .unwrap_or(&"3840x2160")
@@ -469,33 +496,51 @@ mod gui {
                 let inst = unsafe { GetModuleHandleW(null()) };
                 let font = unsafe { GetStockObject(17) }; // DEFAULT_GUI_FONT
 
-                ctrl(hwnd, inst, font, "STATIC", "Resolution:", 0, 20, 20, 120, 20, 0);
-                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 16, 270, 160, ID_RES);
+                ctrl(hwnd, inst, font, "STATIC", "Play Mode:", 0, 20, 20, 120, 20, 0);
+                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 16, 270, 160, ID_MODE);
 
-                ctrl(hwnd, inst, font, "STATIC", "Window Mode:", 0, 20, 52, 120, 20, 0);
-                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 48, 270, 160, ID_WIN);
+                ctrl(hwnd, inst, font, "STATIC", "Resolution:", 0, 20, 52, 120, 20, 0);
+                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 48, 270, 160, ID_RES);
 
-                ctrl(hwnd, inst, font, "STATIC", "4K Texture Scale:", 0, 20, 84, 120, 20, 0);
-                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 80, 270, 160, ID_TEX);
+                ctrl(hwnd, inst, font, "STATIC", "Window Mode:", 0, 20, 84, 120, 20, 0);
+                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 80, 270, 160, ID_WIN);
 
-                ctrl(hwnd, inst, font, "STATIC", "FPS Cap:", 0, 20, 116, 120, 20, 0);
-                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 112, 270, 160, ID_FPS);
+                ctrl(hwnd, inst, font, "STATIC", "4K Texture Scale:", 0, 20, 116, 120, 20, 0);
+                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 112, 270, 160, ID_TEX);
 
-                ctrl(hwnd, inst, font, "STATIC", "Solo Multiplier:", 0, 20, 148, 120, 20, 0);
-                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 144, 270, 160, ID_MULT);
+                ctrl(hwnd, inst, font, "STATIC", "FPS Cap:", 0, 20, 148, 120, 20, 0);
+                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 144, 270, 160, ID_FPS);
 
-                ctrl(hwnd, inst, font, "BUTTON", "Enable Orbit Camera (Ctrl+Shift+C)", BS_AUTOCHECKBOX | WS_TABSTOP, 150, 180, 270, 22, ID_CAM);
+                ctrl(hwnd, inst, font, "STATIC", "Solo Multiplier:", 0, 20, 180, 120, 20, 0);
+                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 176, 270, 160, ID_MULT);
 
-                ctrl(hwnd, inst, font, "BUTTON", "Play MHFZ (Single-Player)", BS_DEFPUSHBUTTON | WS_TABSTOP, 20, 218, 400, 38, ID_PLAY);
-                ctrl(hwnd, inst, font, "BUTTON", "Download / Verify / Build Release", WS_TABSTOP, 20, 266, 195, 30, ID_INSTALL);
-                ctrl(hwnd, inst, font, "BUTTON", "Run Self-Test", WS_TABSTOP, 225, 266, 195, 30, ID_SELFTEST);
-                ctrl(hwnd, inst, font, "BUTTON", "Server Dashboard", WS_TABSTOP, 20, 304, 195, 30, ID_DASHBOARD);
-                ctrl(hwnd, inst, font, "BUTTON", "Backup Saves", WS_TABSTOP, 225, 304, 195, 30, ID_BACKUP);
+                ctrl(hwnd, inst, font, "BUTTON", "Enable Orbit Camera (Ctrl+Shift+C)", BS_AUTOCHECKBOX | WS_TABSTOP, 150, 212, 270, 22, ID_CAM);
 
-                ctrl(hwnd, inst, font, "STATIC", "Ready. Click Play MHFZ or Verify Release.", 0, 20, 346, 400, 38, ID_STATUS);
+                ctrl(hwnd, inst, font, "BUTTON", "Play MHFZ", BS_DEFPUSHBUTTON | WS_TABSTOP, 20, 250, 400, 38, ID_PLAY);
+                ctrl(hwnd, inst, font, "BUTTON", "Download / Verify / Build Release", WS_TABSTOP, 20, 298, 195, 30, ID_INSTALL);
+                ctrl(hwnd, inst, font, "BUTTON", "Run Self-Test", WS_TABSTOP, 225, 298, 195, 30, ID_SELFTEST);
+                ctrl(hwnd, inst, font, "BUTTON", "Server Dashboard", WS_TABSTOP, 20, 336, 195, 30, ID_DASHBOARD);
+                ctrl(hwnd, inst, font, "BUTTON", "Backup Saves", WS_TABSTOP, 225, 336, 195, 30, ID_BACKUP);
+
+                ctrl(hwnd, inst, font, "STATIC", "Ready. Click Play MHFZ or Verify Release.", 0, 20, 378, 400, 38, ID_STATUS);
 
                 let paths = APP.get().unwrap().lock().unwrap().paths.clone();
                 let s = Settings::load(&paths);
+
+                add_combo_items(
+                    hwnd,
+                    ID_MODE,
+                    &[
+                        "Single-Player (Offline, No Server)",
+                        "Host Co-op Lobby (LAN / Friends, Same Save)",
+                        "Join Friend / Public Server",
+                    ],
+                    match s.play_mode.as_str() {
+                        "host" => 1,
+                        "join" => 2,
+                        _ => 0,
+                    },
+                );
 
                 add_combo_items(
                     hwnd,
@@ -605,13 +650,14 @@ mod gui {
                         }
                     }
                     ID_DASHBOARD => {
-                        if !port_listening(8080) {
-                            set_status(hwnd, "Start Play MHFZ first so the local server is running on :8080.");
+                        if !port_listening(API_PORT) {
+                            set_status(hwnd, &format!("Start Play MHFZ first so the local engine is running on :{API_PORT}."));
                         } else {
+                            let url = format!("http://127.0.0.1:{API_PORT}/dashboard");
                             let _ = hidden_cmd(Path::new("cmd.exe"))
-                                .args(["/c", "start", "http://127.0.0.1:8080/dashboard"])
+                                .args(["/c", "start", &url])
                                 .spawn();
-                            set_status(hwnd, "Opened http://127.0.0.1:8080/dashboard in browser.");
+                            set_status(hwnd, &format!("Opened {url} in browser."));
                         }
                     }
                     ID_BACKUP => {
@@ -682,7 +728,7 @@ mod gui {
                 200,
                 140,
                 456,
-                432,
+                464,
                 null_mut(),
                 null_mut(),
                 inst,
@@ -728,9 +774,20 @@ fn run() -> Result<(), String> {
     }
 
     if args.iter().any(|a| a == "--test-backend") {
+        if paths.inproc_dll.exists() {
+            let engine = InProcEngine::start(&paths)?;
+            let ok = http_200_ready(API_PORT)
+                && !is_process_running("erupe-ce.exe")
+                && !is_process_running("postgres.exe");
+            drop(engine);
+            if !ok {
+                return Err(format!("In-process backend check failed on 127.0.0.1:{API_PORT}"));
+            }
+            return Ok(());
+        }
         let started_pg = start_postgres(&paths)?;
         let mut erupe_child = start_erupe(&paths)?;
-        let ok = http_200_ready(8080);
+        let ok = http_200_ready(API_PORT);
         if let Some(ref mut c) = erupe_child {
             let _ = c.kill();
             let _ = c.wait();
@@ -741,7 +798,7 @@ fn run() -> Result<(), String> {
             stop_postgres(&paths);
         }
         if !ok {
-            return Err("Backend check failed: 127.0.0.1:8080 did not return HTTP 200".to_string());
+            return Err(format!("Backend check failed: 127.0.0.1:{API_PORT} did not return HTTP 200"));
         }
         return Ok(());
     }
