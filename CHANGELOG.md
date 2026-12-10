@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0] - 2026-12-10
+### Added
+- **Dark-Theme GUI Launcher & Dual Shortcuts:** Redesigned `MHF-SinglePlayer.exe` with a sleek dark theme, instant mode switching, and two dedicated Desktop shortcuts (`Monster Hunter Frontier Z — Single-Player.lnk` and `Monster Hunter Frontier Z — Multiplayer.lnk`).
+- **336/336 SQLite Query Audit:** Audited and fixed all 336 SQL queries in `erupe_inproc.dll` for full pure-Go SQLite (`save.db`) compatibility.
+
+### Fixed
+- **Windows D3D9 Crash Fix:** Set `d3d9_backend=` empty by default in `mhfz-fps.ini` so the 32-bit client uses Windows' native `d3d9.dll` instead of crashing (`0xC0000005`) on 32-bit DXVK, and cleaned up unused Win32 `GetStockObject` import.
+
 ## [0.3.0] - 2026-12-10
 ### Added
 - **Zero Separate Server or Database Process:** Added embedded pure-Go SQLite (`modernc.org/sqlite` + `common/sqlitepg` -> `save.db`) and compiled Erupe as an in-process DLL (`erupe_inproc.dll`) loaded directly by `MHF-SinglePlayer.exe` (`zero postgres.exe`, `zero erupe-ce.exe`).

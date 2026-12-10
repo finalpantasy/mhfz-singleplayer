@@ -240,7 +240,7 @@ pub fn verify_or_install(paths: &Paths) -> Result<String, String> {
         let _ = update_ini_key(
             &paths.fps_ini,
             "d3d9_backend",
-            &paths.dxvk_d3d9_dll.to_string_lossy(),
+            "",
             "=",
         );
         let _ = update_ini_key(&paths.fps_ini, "pad_triggers", "1", "=");

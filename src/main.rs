@@ -293,10 +293,14 @@ mod gui {
 
     const WM_CREATE: u32 = 0x0001;
     const WM_DESTROY: u32 = 0x0002;
+    const WM_PAINT: u32 = 0x000F;
+    const WM_CTLCOLORSTATIC: u32 = 0x0138;
+    const WM_CTLCOLORBTN: u32 = 0x0135;
     const WM_COMMAND: u32 = 0x0111;
     const WM_SETFONT: u32 = 0x0030;
     const SW_HIDE: i32 = 0;
     const SW_SHOW: i32 = 5;
+    const TRANSPARENT: i32 = 1;
 
     const ID_RES: usize = 101;
     const ID_WIN: usize = 102;
@@ -310,7 +314,18 @@ mod gui {
     const ID_SELFTEST: usize = 203;
     const ID_DASHBOARD: usize = 204;
     const ID_BACKUP: usize = 205;
+    const ID_SHORTCUTS: usize = 206;
     const ID_STATUS: usize = 301;
+
+    #[repr(C)]
+    struct PaintStruct {
+        hdc: Hbrush,
+        f_erase: i32,
+        rc_paint: [i32; 4],
+        f_restore: i32,
+        f_inc_update: i32,
+        rgb_reserved: [u8; 32],
+    }
 
     #[repr(C)]
     struct WndClassExW {
@@ -346,7 +361,29 @@ mod gui {
 
     #[link(name = "gdi32")]
     extern "system" {
-        fn GetStockObject(index: i32) -> Hbrush;
+        fn CreateSolidBrush(color: u32) -> Hbrush;
+        fn CreateFontW(
+            h: i32,
+            w: i32,
+            esc: i32,
+            ori: i32,
+            weight: i32,
+            italic: u32,
+            underline: u32,
+            strike: u32,
+            charset: u32,
+            out_prec: u32,
+            clip_prec: u32,
+            qual: u32,
+            pitch: u32,
+            face: *const u16,
+        ) -> Hbrush;
+        fn SetTextColor(hdc: Hbrush, color: u32) -> u32;
+        fn SetBkColor(hdc: Hbrush, color: u32) -> u32;
+        fn SetBkMode(hdc: Hbrush, mode: i32) -> i32;
+        fn FillRect(hdc: Hbrush, rect: *const [i32; 4], hbr: Hbrush) -> i32;
+        fn TextOutW(hdc: Hbrush, x: i32, y: i32, s: *const u16, len: i32) -> i32;
+        fn SelectObject(hdc: Hbrush, obj: Hbrush) -> Hbrush;
     }
 
     #[link(name = "user32")]
@@ -376,10 +413,47 @@ mod gui {
         fn GetDlgItem(hwnd: Hwnd, id: i32) -> Hwnd;
         fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
         fn LoadCursorW(inst: Hinstance, name: *const u16) -> Hicon;
+        fn BeginPaint(hwnd: Hwnd, ps: *mut PaintStruct) -> Hbrush;
+        fn EndPaint(hwnd: Hwnd, ps: *const PaintStruct) -> i32;
+    }
+
+    // COLORREF = 0x00BBGGRR
+    const COL_BG: u32 = 0x002A_170F; // #0F172A deep slate
+    const COL_CARD: u32 = 0x003B_291E; // #1E293B dark card
+    const COL_AMBER: u32 = 0x000B_9EF5; // #F59E0B warm amber
+    const COL_TEXT: u32 = 0x00FC_FAF8; // #F8FAFC crisp white
+    const COL_MUTED: u32 = 0x00B8_A394; // #94A3B8 slate muted
+
+    struct Theme {
+        bg_brush: Hbrush,
+        card_brush: Hbrush,
+        amber_brush: Hbrush,
+        font_body: Hbrush,
+        font_title: Hbrush,
+        font_sub: Hbrush,
+    }
+    unsafe impl Send for Theme {}
+    unsafe impl Sync for Theme {}
+
+    static THEME: OnceLock<Theme> = OnceLock::new();
+
+    fn get_theme() -> &'static Theme {
+        THEME.get_or_init(|| unsafe {
+            let face = wide("Segoe UI");
+            Theme {
+                bg_brush: CreateSolidBrush(COL_BG),
+                card_brush: CreateSolidBrush(COL_CARD),
+                amber_brush: CreateSolidBrush(COL_AMBER),
+                font_body: CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr()),
+                font_title: CreateFontW(-20, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr()),
+                font_sub: CreateFontW(-12, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr()),
+            }
+        })
     }
 
     struct AppState {
         paths: Paths,
+        forced_mode: Option<String>,
     }
 
     static APP: OnceLock<Mutex<AppState>> = OnceLock::new();
@@ -494,38 +568,48 @@ mod gui {
         match msg {
             WM_CREATE => {
                 let inst = unsafe { GetModuleHandleW(null()) };
-                let font = unsafe { GetStockObject(17) }; // DEFAULT_GUI_FONT
+                let theme = get_theme();
+                let font = theme.font_body;
 
-                ctrl(hwnd, inst, font, "STATIC", "Play Mode:", 0, 20, 20, 120, 20, 0);
-                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 16, 270, 160, ID_MODE);
+                // Controls sit inside the dark card below the 72px header
+                ctrl(hwnd, inst, font, "STATIC", "Play Mode:", 0, 28, 92, 120, 20, 0);
+                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 158, 88, 284, 160, ID_MODE);
 
-                ctrl(hwnd, inst, font, "STATIC", "Resolution:", 0, 20, 52, 120, 20, 0);
-                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 48, 270, 160, ID_RES);
+                ctrl(hwnd, inst, font, "STATIC", "Resolution:", 0, 28, 126, 120, 20, 0);
+                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 158, 122, 284, 160, ID_RES);
 
-                ctrl(hwnd, inst, font, "STATIC", "Window Mode:", 0, 20, 84, 120, 20, 0);
-                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 80, 270, 160, ID_WIN);
+                ctrl(hwnd, inst, font, "STATIC", "Window Mode:", 0, 28, 160, 120, 20, 0);
+                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 158, 156, 284, 160, ID_WIN);
 
-                ctrl(hwnd, inst, font, "STATIC", "4K Texture Scale:", 0, 20, 116, 120, 20, 0);
-                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 112, 270, 160, ID_TEX);
+                ctrl(hwnd, inst, font, "STATIC", "4K Texture Scale:", 0, 28, 194, 120, 20, 0);
+                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 158, 190, 284, 160, ID_TEX);
 
-                ctrl(hwnd, inst, font, "STATIC", "FPS Cap:", 0, 20, 148, 120, 20, 0);
-                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 144, 270, 160, ID_FPS);
+                ctrl(hwnd, inst, font, "STATIC", "FPS Cap:", 0, 28, 228, 120, 20, 0);
+                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 158, 224, 284, 160, ID_FPS);
 
-                ctrl(hwnd, inst, font, "STATIC", "Solo Multiplier:", 0, 20, 180, 120, 20, 0);
-                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 150, 176, 270, 160, ID_MULT);
+                ctrl(hwnd, inst, font, "STATIC", "Solo Multiplier:", 0, 28, 262, 120, 20, 0);
+                ctrl(hwnd, inst, font, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP, 158, 258, 284, 160, ID_MULT);
 
-                ctrl(hwnd, inst, font, "BUTTON", "Enable Orbit Camera (Ctrl+Shift+C)", BS_AUTOCHECKBOX | WS_TABSTOP, 150, 212, 270, 22, ID_CAM);
+                ctrl(hwnd, inst, font, "BUTTON", "Enable Orbit Camera (Ctrl+Shift+C)", BS_AUTOCHECKBOX | WS_TABSTOP, 158, 294, 284, 22, ID_CAM);
 
-                ctrl(hwnd, inst, font, "BUTTON", "Play MHFZ", BS_DEFPUSHBUTTON | WS_TABSTOP, 20, 250, 400, 38, ID_PLAY);
-                ctrl(hwnd, inst, font, "BUTTON", "Download / Verify / Build Release", WS_TABSTOP, 20, 298, 195, 30, ID_INSTALL);
-                ctrl(hwnd, inst, font, "BUTTON", "Run Self-Test", WS_TABSTOP, 225, 298, 195, 30, ID_SELFTEST);
-                ctrl(hwnd, inst, font, "BUTTON", "Server Dashboard", WS_TABSTOP, 20, 336, 195, 30, ID_DASHBOARD);
-                ctrl(hwnd, inst, font, "BUTTON", "Backup Saves", WS_TABSTOP, 225, 336, 195, 30, ID_BACKUP);
+                ctrl(hwnd, inst, font, "BUTTON", "Play MHFZ", BS_DEFPUSHBUTTON | WS_TABSTOP, 20, 334, 434, 40, ID_PLAY);
+                ctrl(hwnd, inst, font, "BUTTON", "Download / Verify / Build Release", WS_TABSTOP, 20, 384, 212, 30, ID_INSTALL);
+                ctrl(hwnd, inst, font, "BUTTON", "Run Self-Test", WS_TABSTOP, 242, 384, 212, 30, ID_SELFTEST);
+                ctrl(hwnd, inst, font, "BUTTON", "Server Dashboard", WS_TABSTOP, 20, 422, 140, 30, ID_DASHBOARD);
+                ctrl(hwnd, inst, font, "BUTTON", "Backup Saves", WS_TABSTOP, 167, 422, 140, 30, ID_BACKUP);
+                ctrl(hwnd, inst, font, "BUTTON", "Desktop Shortcuts", WS_TABSTOP, 314, 422, 140, 30, ID_SHORTCUTS);
 
-                ctrl(hwnd, inst, font, "STATIC", "Ready. Click Play MHFZ or Verify Release.", 0, 20, 378, 400, 38, ID_STATUS);
+                ctrl(hwnd, inst, font, "STATIC", "Ready. Zero-server in-process mode active (save.db).", 0, 20, 464, 434, 38, ID_STATUS);
 
-                let paths = APP.get().unwrap().lock().unwrap().paths.clone();
-                let s = Settings::load(&paths);
+                let guard = APP.get().unwrap().lock().unwrap();
+                let paths = guard.paths.clone();
+                let forced = guard.forced_mode.clone();
+                drop(guard);
+
+                let mut s = Settings::load(&paths);
+                if let Some(fm) = forced {
+                    s.play_mode = fm;
+                }
 
                 add_combo_items(
                     hwnd,
@@ -609,6 +693,52 @@ mod gui {
                 }
                 0
             }
+            WM_PAINT => {
+                unsafe {
+                    let theme = get_theme();
+                    let mut ps: PaintStruct = std::mem::zeroed();
+                    let hdc = BeginPaint(hwnd, &mut ps);
+                    // Header band + amber accent bar
+                    let header_rc = [0, 0, 480, 66];
+                    FillRect(hdc, &header_rc, theme.card_brush);
+                    let accent_rc = [0, 66, 480, 70];
+                    FillRect(hdc, &accent_rc, theme.amber_brush);
+                    // Settings card background
+                    let card_rc = [16, 80, 458, 322];
+                    FillRect(hdc, &card_rc, theme.card_brush);
+
+                    SetBkMode(hdc, TRANSPARENT);
+                    SelectObject(hdc, theme.font_title);
+                    SetTextColor(hdc, COL_TEXT);
+                    let t1: Vec<u16> = "Monster Hunter Frontier Z".encode_utf16().collect();
+                    TextOutW(hdc, 20, 12, t1.as_ptr(), t1.len() as i32);
+
+                    SelectObject(hdc, theme.font_sub);
+                    SetTextColor(hdc, COL_AMBER);
+                    let t2: Vec<u16> = "Single-Player & Co-op  |  4K Borderless  |  60-175+ FPS".encode_utf16().collect();
+                    TextOutW(hdc, 20, 39, t2.as_ptr(), t2.len() as i32);
+
+                    EndPaint(hwnd, &ps);
+                }
+                0
+            }
+            WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+                unsafe {
+                    let theme = get_theme();
+                    let hdc = w_param as Hbrush;
+                    SetBkMode(hdc, TRANSPARENT);
+                    let ctrl_hwnd = l_param as Hwnd;
+                    let status_hwnd = GetDlgItem(hwnd, ID_STATUS as i32);
+                    if ctrl_hwnd == status_hwnd {
+                        SetTextColor(hdc, COL_MUTED);
+                        SetBkColor(hdc, COL_BG);
+                        return theme.bg_brush as isize;
+                    }
+                    SetTextColor(hdc, COL_TEXT);
+                    SetBkColor(hdc, COL_CARD);
+                    theme.card_brush as isize
+                }
+            }
             WM_COMMAND => {
                 let id = w_param & 0xFFFF;
                 let paths = APP.get().unwrap().lock().unwrap().paths.clone();
@@ -687,6 +817,24 @@ mod gui {
                             set_status(hwnd, "Database is not running (starts automatically when you Play).");
                         }
                     }
+                    ID_SHORTCUTS => {
+                        let exe = paths.root.join("MHF-SinglePlayer.exe");
+                        let ico = paths.server_dir.join("erupe.ico");
+                        let ps = format!(
+                            "$ws = New-Object -ComObject WScript.Shell; \
+                             $d = [Environment]::GetFolderPath('Desktop'); \
+                             $s1 = $ws.CreateShortcut((Join-Path $d 'Monster Hunter Frontier Z — Single-Player.lnk')); \
+                             $s1.TargetPath = '{}'; $s1.Arguments = '--mode solo'; $s1.WorkingDirectory = '{}'; $s1.IconLocation = '{}'; $s1.Save(); \
+                             $s2 = $ws.CreateShortcut((Join-Path $d 'Monster Hunter Frontier Z — Multiplayer.lnk')); \
+                             $s2.TargetPath = '{}'; $s2.Arguments = '--mode host'; $s2.WorkingDirectory = '{}'; $s2.IconLocation = '{}'; $s2.Save()",
+                            exe.display(), paths.root.display(), ico.display(),
+                            exe.display(), paths.root.display(), ico.display()
+                        );
+                        match hidden_cmd(Path::new("powershell.exe")).args(["-NoProfile", "-Command", &ps]).status() {
+                            Ok(st) if st.success() => set_status(hwnd, "Created Single-Player & Multiplayer shortcuts on Desktop."),
+                            _ => set_status(hwnd, "Could not create Desktop shortcuts."),
+                        }
+                    }
                     _ => {}
                 }
                 0
@@ -699,12 +847,13 @@ mod gui {
         }
     }
 
-    pub fn run_gui(paths: Paths) -> Result<(), String> {
-        let _ = APP.set(Mutex::new(AppState { paths }));
+    pub fn run_gui(paths: Paths, forced_mode: Option<String>) -> Result<(), String> {
+        let _ = APP.set(Mutex::new(AppState { paths, forced_mode }));
         unsafe {
+            let theme = get_theme();
             let inst = GetModuleHandleW(null());
             let cls = wide("MhfSinglePlayerGui");
-            let title = wide("Monster Hunter Frontier Z — Single-Player");
+            let title = wide("Monster Hunter Frontier Z — Launcher");
             let wc = WndClassExW {
                 cb_size: std::mem::size_of::<WndClassExW>() as u32,
                 style: 0,
@@ -714,7 +863,7 @@ mod gui {
                 h_instance: inst,
                 h_icon: null_mut(),
                 h_cursor: LoadCursorW(null_mut(), 32512 as *const u16),
-                hbr_background: GetStockObject(0), // WHITE_BRUSH
+                hbr_background: theme.bg_brush,
                 lpsz_menu_name: null(),
                 lpsz_class_name: cls.as_ptr(),
                 h_icon_sm: null_mut(),
@@ -727,8 +876,8 @@ mod gui {
                 WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE,
                 200,
                 140,
-                456,
-                464,
+                490,
+                548,
                 null_mut(),
                 null_mut(),
                 inst,
@@ -803,18 +952,29 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
 
+    let forced_mode = args
+        .windows(2)
+        .find(|w| w[0] == "--mode")
+        .map(|w| w[1].clone());
+
     if args.iter().any(|a| a == "--play") {
-        let settings = Settings::load(&paths);
+        let mut settings = Settings::load(&paths);
+        if let Some(fm) = forced_mode {
+            settings.play_mode = fm;
+        }
         return launch_game_blocking(&paths, &settings);
     }
 
     #[cfg(windows)]
     {
-        gui::run_gui(paths)
+        gui::run_gui(paths, forced_mode)
     }
     #[cfg(not(windows))]
     {
-        let settings = Settings::load(&paths);
+        let mut settings = Settings::load(&paths);
+        if let Some(fm) = forced_mode {
+            settings.play_mode = fm;
+        }
         launch_game_blocking(&paths, &settings)
     }
 }
