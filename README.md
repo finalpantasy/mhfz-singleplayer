@@ -1,27 +1,45 @@
-# MHFZ Single-Player Wrapper
+# MHFZ Single-Player Launcher, Auto-Builder & MCP Bridge
 
-All-in-one single-player launcher wrapper for **Monster Hunter Frontier Z (MHF-ZZ)** on Windows.
+All-in-one single-player GUI launcher, auto-downloader/release builder, Windowed Borderless Fullscreen + 4K texture scaling configurator, automated self-test suite, and native **MCP (Model Context Protocol)** server for **Monster Hunter Frontier Z (MHF-ZZ)** on Windows.
 
-> **Legal Notice:** This repository contains **no Capcom code, binaries, or game assets**. It provides only the open-source Rust lifecycle wrapper and sanitized server configuration template.
+> **Legal Notice:** This repository contains **no Capcom code, binaries, or game assets**. It provides only the open-source Rust launcher/installer, Win32 borderless fullscreen manager, MCP bridge server, and sanitized server configuration template.
 
-## What It Does
+## Binaries Included
 
-- **Zero manual server setup:** Silently starts local PostgreSQL (`127.0.0.1:5432`) and `erupe-ce.exe` (`127.0.0.1:8080`) in the background (`CREATE_NO_WINDOW`).
-- **Clean shutdown:** Waits until both the launcher and `mhf.exe` / `mhfi.exe` exit, then cleanly stops Erupe and PostgreSQL so nothing stays running.
-- **Max-content solo config (`config/erupe-solo-max-content.example.json`):** Enables all 11 courses, Kaiji/Higanjima/NieR collab events, Hunting Road, Raviente, Sky Corridor, Diva Defense, MezFes, and English default language.
-- **High frame rate & translation ready:** Designed to pair with [MHFZ Plus](https://github.com/Sushii-dev/mhfz-plus) (60–175+ FPS D3D9/DXVK frame interpolation) and [mhf-outpost](https://github.com/Mogapedia/mhf-outpost) + [MHFrontier-Translation](https://github.com/Mogapedia/MHFrontier-Translation).
+1. **`MHF-SinglePlayer.exe`** — Native Windows GUI Setup & Play Launcher:
+   - **Resolution & Windowed Borderless Fullscreen:** `3840x2160 (4K UHD)`, `2560x1440`, `1920x1080`, with a live Win32 borderless fullscreen watcher (`src/borderless.rs`) that strips window chrome and snaps `mhf.exe` / `mhfi.exe` cleanly to `(0, 0, screen_w, screen_h)`.
+   - **4K Texture Scaling & DXVK Tuning:** Presets (`Crisp 4K: 16x AF / -0.5 LOD`, `Ultra Sharp 4K: 16x AF / -1.0 LOD`, `Performance: 4x AF`, `Native`) written to `client/dxvk.conf`.
+   - **60–175+ FPS & QoL:** Configures **MHFZ Plus** (`d3d9.dll` + `mhfz-fps.ini`) for monitor refresh rate or fixed FPS cap + Orbit Camera (`Ctrl+Shift+C`).
+   - **Solo Multiplier:** `1x`, `2x + Extra Carve`, or `5x + Extra Carve` in `server/config.json`.
+   - **Download / Verify / Build Release:** Checks all 12 required components and automatically downloads/extracts any missing pieces (`Erupe v9.4.1`, quest/scenario binaries, `MHFZ Plus v1.5.3`, `PostgreSQL 16.8`, `MHF-ZZ` client).
+   - **Zero-trace lifecycle:** Silently starts PostgreSQL (`127.0.0.1:5432`) and `erupe-ce.exe` (`127.0.0.1:8080`) with `CREATE_NO_WINDOW`, and shuts both down cleanly when the game exits.
+   - **CLI flags:** `--verify-release`, `--install`, `--test-backend`, `--play`.
+2. **`mhf-mcp.exe`** — Native stdio MCP server (`2024-11-05`) and CLI self-test runner (`--selftest`).
 
-## Expected Folder Layout
+## MCP Tools (`mhf-mcp.exe`)
 
-Place `MHF-SinglePlayer.exe` in the root folder alongside:
+| Tool | Purpose |
+|---|---|
+| `mhf_status` | Live status of Postgres, Erupe API/Sign/Entrance/Channels, processes, and FPS log tail |
+| `mhf_server_control` | `start`, `stop`, `restart`, or `logs` for PostgreSQL & Erupe |
+| `mhf_run_selftest` | Run full end-to-end automated bug-test suite (files, 4K/borderless config, 12 ports, HTTP endpoints, auth roundtrip, DB cleanup, logs) |
+| `mhf_db_query` | Run read-only SQL (`SELECT`, `WITH`, `EXPLAIN`, `\dt`) against `erupe` |
+| `mhf_config_get` | Read `server` (`config.json`), `fps` (`mhfz-fps.ini`), `display` (`mhf.ini`), or `dxvk` (`dxvk.conf`) |
+| `mhf_config_set` | Safely update `server`, `fps`, `display`, or `dxvk` (creates `.bak` backup first) |
+| `mhf_quests_list` | Count and search installed quests, events, custom quests, and scenarios |
+| `mhf_save_backup` | Create a timestamped `pg_dump` SQL backup of `erupe` and list backups |
 
-```text
-MHF/
-├── MHF-SinglePlayer.exe
-├── postgres/pgsql/bin/pg_ctl.exe & postgres/data/
-├── server/erupe-ce.exe, config.json, bin/
-├── client/mhf.exe, d3d9.dll, mhfz-fps.ini, dxvk/
-└── launcher/PFiles/MHF Launcher/mhf-launcher-app.exe
+## MCP Client Config
+
+```json
+{
+  "mcpServers": {
+    "mhf-singleplayer": {
+      "command": "F:\\Games\\MHF\\mhf-mcp.exe",
+      "args": []
+    }
+  }
+}
 ```
 
 ## Build
@@ -29,8 +47,6 @@ MHF/
 ```powershell
 cargo build --release
 ```
-
-Run `MHF-SinglePlayer.exe --test-backend` to verify PostgreSQL and Erupe start and respond with HTTP 200, then shut down cleanly.
 
 ## Credits
 
